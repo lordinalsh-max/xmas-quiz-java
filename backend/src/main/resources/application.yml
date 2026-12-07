@@ -29,6 +29,16 @@ spring:
     websocket:
       path: /graphql    # subscriptions over graphql-transport-ws (Phase 3)
 
+  autoconfigure:
+    # We authenticate with bearer tokens, not usernames/passwords, so drop the default
+    # in-memory user (and its "Using generated security password" log line).
+    exclude: org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
+
+xmasquiz:
+  security:
+    # Shared secret for quiz authoring. The default is for local dev only: set QUIZ_ADMIN_KEY elsewhere.
+    admin-key: ${QUIZ_ADMIN_KEY:dev-admin-key-change-me}
+
 management:
   endpoints:
     web:

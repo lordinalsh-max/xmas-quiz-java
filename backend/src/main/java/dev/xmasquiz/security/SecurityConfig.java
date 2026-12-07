@@ -1,31 +1,40 @@
 package dev.xmasquiz.security;
 
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
 
 /**
- * Phase 0 baseline: a stateless API with no sessions, no CSRF and no login form.
- * Every request is allowed for now. Phases 1 and 2 add a bearer-token filter (admin key,
- * host token, player token) and method-level checks on the GraphQL controllers.
- *
- * Why authorise at the method level rather than by URL: GraphQL serves every operation
- * from a single endpoint (POST /graphql), so URL rules can't tell "createQuiz" from
- * "submitAnswer". The checks have to sit on the resolvers.
+ * Stateless token security: no sessions, no CSRF (no cookies to forge), no login form.
+ * <p>
+ * Authentication happens in {@link BearerTokenAuthenticationFilter}. Authorisation happens on
+ * the GraphQL controllers with {@code @PreAuthorize} ({@link EnableMethodSecurity}). URL rules
+ * can't do it, because GraphQL serves every operation from a single endpoint
+ * ({@code POST /graphql}) and they can't tell {@code createQuiz} from {@code submitAnswer}.
+ * <p>
+ * When a {@code @PreAuthorize} check fails, Spring for GraphQL reports it as a top-level error
+ * with classification {@code UNAUTHORIZED} (anonymous caller) or {@code FORBIDDEN}
+ * (authenticated but lacking the role).
  */
 @Configuration
+@EnableMethodSecurity
+@EnableConfigurationProperties(SecurityProperties.class)
 class SecurityConfig {
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityProperties properties) throws Exception {
         return http
-                .csrf(AbstractHttpConfigurer::disable)          // token auth, not cookies
+                .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
+                .addFilterBefore(new BearerTokenAuthenticationFilter(properties), AnonymousAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
                 .build();
     }

@@ -1,6 +1,57 @@
-# Phase 0 placeholder so the GraphQL engine starts and can be smoke-tested.
-# Phase 1 replaces this with the agreed shared types (Node, UserError, PageInfo, DateTime ...)
-# and moves feature fields into quiz.graphqls / game.graphqls via `extend type Query`.
+# Shared types used by every feature schema (quiz.graphqls, game.graphqls, ...).
+#
+# Error model
+# -----------
+# Expected, user-fixable outcomes ("title too long", "quiz not found") are returned *in-band*
+# as members of each mutation's payload union, so clients must handle them and codegen types them.
+# Top-level `errors` are reserved for things the end user can't fix by changing their input:
+# authentication/authorisation failures, malformed queries, query limits, and server bugs.
+
+"""
+An ISO-8601 date-time with a UTC offset, e.g. `2026-12-25T15:00:00Z`.
+"""
+scalar DateTime
+
+"""
+An object with a stable, unique ID. Lets clients normalise their cache by `id` and leaves
+room for a Relay-style `node(id:)` query later without a breaking change.
+"""
+interface Node {
+    id: ID!
+}
+
+"""
+The common shape of every expected error returned in a mutation payload union.
+Clients can select `... on UserError { message }` to show any error without knowing its exact type.
+"""
+interface UserError {
+    "Human-readable message, safe to show to the user."
+    message: String!
+}
+
+"""
+One or more input fields failed validation. All violations are returned at once, so a form
+can highlight every bad field in a single round trip.
+"""
+type ValidationError implements UserError {
+    message: String!
+    violations: [FieldViolation!]!
+}
+
+"A single invalid input field."
+type FieldViolation {
+    "Path to the field within the mutation's input, e.g. `[\"kind\", \"multipleChoice\", \"choices\"]`."
+    field: [String!]!
+    message: String!
+}
+
+"The object the mutation refers to doesn't exist (or was deleted)."
+type NotFoundError implements UserError {
+    message: String!
+    "GraphQL type name of the missing object, e.g. `Quiz`."
+    resourceType: String!
+    id: ID!
+}
 
 type Query {
     "Version of the running API, useful as a smoke test."

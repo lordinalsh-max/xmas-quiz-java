@@ -37,6 +37,24 @@ Then open:
 - GraphiQL: http://localhost:8080/graphiql. Try `{ apiVersion }`
 - Health: http://localhost:8080/actuator/health
 
+### Calling the API
+
+Quiz authoring needs the admin key. Locally it's `dev-admin-key-change-me` (set `QUIZ_ADMIN_KEY` to override it). In GraphiQL, open the **Headers** tab and add:
+
+```json
+{ "Authorization": "Bearer dev-admin-key-change-me" }
+```
+
+Then try:
+
+```graphql
+mutation { createQuiz(input: { title: "Christmas 2026" }) {
+  __typename
+  ... on CreateQuizSuccess { quiz { id title } }
+  ... on ValidationError { violations { field message } }
+} }
+```
+
 **No local Postgres?** `./gradlew bootTestRun` starts the app against a throwaway Testcontainers Postgres instead (see `TestXmasQuizJavaApplication`).
 
 ## Test
@@ -63,10 +81,16 @@ docker-compose.yml           local Postgres (later: full stack)
 DECISIONS.md                 architecture decision log
 ```
 
+## Validation rules worth knowing
+
+- **Partial updates** (`update…` mutations): omitted fields keep their stored value. For nullable fields such as `Quiz.description`, an explicit `null` clears the value (see ADR-008).
+- **Multiple-choice questions:** `correctIndex` must point into `choices`, and choices must be distinct (case-insensitive). On update, the rule is checked against the *merged* question. For example, shrinking `choices` from 4 to 2 while the stored `correctIndex` is 3 is a `ValidationError` on `correctIndex`.
+- All validation problems are returned together in one `ValidationError`. The one exception: if `choices` is itself malformed (too short, or a blank entry), the cross-field check is skipped, to avoid a knock-on error.
+
 ## Roadmap
 
 - [x] Phase 0: project setup
-- [ ] Phase 1: schema and quiz/question CRUD
+- [x] Phase 1: schema and quiz/question CRUD
 - [ ] Phase 2: games, join codes, answers, scoring
 - [ ] Phase 3: live leaderboard via subscriptions
 - [ ] Phase 4: React frontend

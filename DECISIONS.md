@@ -38,8 +38,79 @@ The usual approach is to upgrade to the latest 3.5.x first, fix the deprecation 
 
 ---
 
-## ADR-003: Persistence with Spring Data JDBC (not JPA)
-*Proposed. To be confirmed in Phase 1, with a write-up of the alternatives.*
+## ADR-003: Persistence with Spring Data JDBC, as three small aggregates
+**Context.** Quizzes contain rounds, and rounds contain questions. Phase 2's answers will reference question IDs, so a question's ID must not change when it's edited.
+
+**Options.**
+| | Pros | Cons |
+|---|---|---|
+| **Spring Data JDBC (chosen)** | Entities can be immutable records. No proxies, lazy loading or persistence context: what you save is what runs. Repositories are still derived from method names | You design aggregate boundaries yourself. It saves an aggregate by deleting and re-inserting its child rows. No dirty checking |
+| JPA / Hibernate | The industry default. Dirty checking, caching, and rich mapping including inheritance | Entities can't be records. Lazy loading inside GraphQL resolvers hits `LazyInitializationException`, or needs open-session-in-view. Generated SQL is harder to predict, so N+1 is easy to miss |
+| `JdbcClient` / jOOQ | Full control over SQL. jOOQ adds type safety | More code to write, and no repository abstraction |
+
+**Decision.** Spring Data JDBC with **three aggregates: `Quiz`, `Round` and `Question`**, linked by ID and foreign keys with `ON DELETE CASCADE`.
+- One big `Quiz` aggregate was rejected because of the delete-and-re-insert behaviour: every edit would give every question a new ID.
+- **Choices are a value object inside the question row** (a `TEXT[]` column). Their ID is derived as `"<questionId>:<index>"`.
+- Both question kinds share one table, with a `kind` discriminator and a CHECK constraint that each row has exactly the columns for its kind.
+- `QuestionRow` (the flat persistence record) converts to and from the sealed `Question` domain types with exhaustive `switch` expressions.
+
+**Consequences.**
+- Positions are kept gap-free with a single `UPDATE … SET position = position - 1`, which needs the unique constraint to be `DEFERRABLE INITIALLY DEFERRED`.
+- `@Version` gives optimistic locking.
+- Concurrent adds to the same round could both pick the same "next position". The unique constraint rejects the second one, which is acceptable for one admin.
+
+**Interview angle.** In JPA the equivalent N+1 shows up as lazy `@OneToMany` collections. The usual fixes are fetch joins, `@EntityGraph`, or batch fetching.
+
+---
+
+## ADR-006: Error model with typed payload unions
+**Options.**
+| | Pros | Cons |
+|---|---|---|
+| Top-level `errors` only | Simple and conventional | Untyped (stringly-typed `extensions`). Clients easily ignore them. Codegen can't help |
+| `userErrors: [UserError!]!` on every payload (Shopify style) | Simple and typed | The payload fields are all nullable, and clients can forget to check the list |
+| **Result unions (chosen)** | Every outcome is a typed member. Clients must handle each one (`__typename`), and codegen produces discriminated unions | More schema types per mutation |
+
+**Decision.** Each mutation returns `XxxPayload = XxxSuccess | <expected errors>`. All errors implement `interface UserError { message }`, so a generic client can show any error with `... on UserError { message }`.
+- **The rule:** an error goes in the payload if the user can fix it by changing their input (validation, not found). Authentication and authorisation failures, malformed queries and bugs are top-level errors.
+- **In Java,** services return a sealed `Result<T> = Success | Failure(UserError)` instead of throwing for expected failures. `Result.toPayload(...)` turns it into a union member with a `switch` over record patterns. The union member is chosen from the Java class name, so payload record names match the GraphQL type names exactly.
+- **Validation** uses Bean Validation annotations on the input records, called explicitly through `InputValidator`. `@Valid` would throw and produce a top-level error instead. Cross-field rules, such as "correctIndex must point into choices", are checked in the service, and all violations are returned together.
+
+---
+
+## ADR-007: Question kinds, with one interface and separate mutations per kind
+**Output.** `interface Question` implemented by `MultipleChoiceQuestion` and `FreeTextQuestion`. In Java, `sealed interface Question permits ...` with records whose names match the GraphQL types.
+
+**Input options.**
+- A `@oneOf` input "union" (`kind: { multipleChoice | freeText }`): one mutation, but a newer spec feature, and the service has to branch on the kind at runtime.
+- **Separate mutations per kind (chosen):** `addMultipleChoiceQuestion`, `addFreeTextQuestion` and the matching updates. Every input is fully typed with no runtime kind checks.
+
+The cost of separate mutations is that their number grows with each kind. That's acceptable because no more kinds are expected. Updating a question through the other kind's mutation returns `NotFoundError`.
+
+---
+
+## ADR-008: Partial updates and the three states of a nullable field
+**Rule.** In `Update…Input`, every field is optional and omitting it leaves the value unchanged. For a **nullable** field such as `Quiz.description`, a request can do three different things:
+
+| Request | Meaning |
+|---|---|
+| field omitted | leave it unchanged |
+| `description: null` | clear it |
+| `description: "text"` | set it |
+
+A plain Java `String` can't tell the first two apart, because both arrive as `null`. Spring for GraphQL's `ArgumentValue<String>` can: `isOmitted()` vs `isPresent()`/`value()`. Non-nullable fields such as `title` just use `null` to mean "unchanged", since clearing them isn't allowed.
+
+**Alternatives.**
+- Full-replace updates (`PUT` semantics): simple, but clients must resend everything, and concurrent edits clobber each other.
+- Explicit `clearDescription: Boolean`: clunky.
+- JSON Merge Patch: not idiomatic in GraphQL.
+
+---
+
+## ADR-009: Field-level authorisation for answers
+Quiz operations are protected with a class-level `@PreAuthorize("hasRole('ADMIN')")`. `correctChoice` and `acceptedAnswers`, however, are resolved wherever a question appears, including (from Phase 2) a player's view of the current question. Those two fields therefore **return null** for anyone who isn't admin or host. They don't raise an error, which would fail the whole question.
+
+**Gotcha.** Spring for GraphQL's default data fetcher resolves a field from any getter or record component with the same name. `FreeTextQuestion.acceptedAnswers()` would leak unless the field is mapped explicitly, so both answer fields always have explicit `@SchemaMapping`s. The multiple-choice answer is stored as `correctIndex`, which is not exposed, rather than `correctChoice`.
 
 ---
 
