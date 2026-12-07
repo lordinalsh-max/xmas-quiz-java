@@ -198,3 +198,52 @@ type DisplayNameTakenError implements UserError {
     message: String!
     displayName: String!
 }
+
+# ---------------------------------------------------------------------------------------------
+# Subscriptions (WebSocket at /graphql, graphql-transport-ws protocol)
+# ---------------------------------------------------------------------------------------------
+
+type Subscription {
+    """
+    Everything that happens in a game, as it happens. For the game's host and players: send the
+    token in the `connection_init` payload. Treat each event as "this changed" and use its
+    `game` field (or re-query) for the new state.
+    """
+    gameEvents(gameId: ID!): GameEvent!
+
+    "The leaderboard now, then again whenever it changes. Public, for a TV screen."
+    leaderboard(gameId: ID!): [LeaderboardEntry!]!
+}
+
+"Something happened in a game. `game` is its state after the event."
+interface GameEvent {
+    game: Game!
+}
+
+type PlayerJoined implements GameEvent {
+    game: Game!
+    player: Player!
+}
+
+type QuestionOpened implements GameEvent {
+    game: Game!
+}
+
+"A player answered. Which player and what they answered stay hidden until the question closes."
+type AnswerSubmitted implements GameEvent {
+    game: Game!
+}
+
+type QuestionClosed implements GameEvent {
+    game: Game!
+}
+
+"The host changed a mark."
+type ScoresUpdated implements GameEvent {
+    game: Game!
+}
+
+"The last event for a game: the subscription completes after it."
+type GameFinished implements GameEvent {
+    game: Game!
+}

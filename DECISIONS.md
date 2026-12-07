@@ -157,3 +157,20 @@ Quiz operations are protected with a class-level `@PreAuthorize("hasRole('ADMIN'
 - **Marking** uses `Scorer`: a `switch` over `record Attempt(Question, AnswerValue)` with nested record patterns, so it reads as a decision table. Free text is normalised (case, accents, punctuation, a leading "the", "&") and allows 1–2 typos by edit distance. The host can override any mark.
 - **The leaderboard** is a SQL `SUM … GROUP BY` read model using `JdbcClient`, not a stored column, so it can't drift. Points for the question that's still open are left out, so the leaderboard doesn't reveal who got it right before the reveal.
 - **Schema deviation:** `openNextQuestion`, `closeQuestion` and `finishGame` share `GameControlInput` and `GameControlPayload`, because their inputs and outcomes are identical. This is the one exception to "one input and one payload per mutation".
+
+## ADR-012: Live updates with subscriptions and per-game sinks
+**Options for fan-out.**
+| | Pros | Cons |
+|---|---|---|
+| **In-memory Reactor `Sinks.Many` per game (chosen)** | No extra infrastructure; microsecond latency; easy to test | Single instance only; events are lost on restart |
+| Postgres `LISTEN/NOTIFY` | Works across instances with the database we already have | Payload limits; one connection per listener; more code |
+| Kafka / Redis pub-sub | Scales out; Kafka keeps a replayable history | Another service to run, for a family quiz |
+
+**Decision.** One multicast sink per game, fed by a `@TransactionalEventListener`. Events are pushed only **after commit**, so a subscriber that re-reads never sees uncommitted or rolled-back state.
+- Events carry IDs only. The GraphQL `game` field on each event loads the current state, so clients treat an event as "this changed".
+- `directBestEffort`: a slow subscriber drops events rather than slowing the others. Because events mean "re-read", a dropped event costs freshness, not correctness.
+- The `leaderboard` subscription emits the current board immediately, then again after any event that can change scores.
+
+**WebSocket authentication.** Browsers can't set headers on a WebSocket, so the graphql-ws client sends `{ "Authorization": "Bearer …" }` in `connection_init`. `WebSocketAuthInterceptor` authenticates once per connection and passes the `Authentication` to each operation as a GraphQL context value. Subscription resolvers check access explicitly, and a resolver maps failures to the same `UNAUTHORIZED`/`FORBIDDEN` classifications HTTP uses. Subscriptions should select only public fields; clients re-query over HTTP for host-only data.
+
+**Scaling out (the Kafka stretch goal).** Publish `GameEvent`s to a topic keyed by `gameId`. Each instance consumes the topic and emits into its local sinks; the rest of the code is unchanged.
