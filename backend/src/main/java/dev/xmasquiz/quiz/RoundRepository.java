@@ -1,5 +1,6 @@
 package dev.xmasquiz.quiz;
 
+import java.util.Collection;
 import java.util.List;
 import org.springframework.data.jdbc.repository.query.Modifying;
 import org.springframework.data.jdbc.repository.query.Query;
@@ -8,6 +9,9 @@ import org.springframework.data.repository.ListCrudRepository;
 interface RoundRepository extends ListCrudRepository<Round, Long> {
 
     List<Round> findByQuizIdOrderByPosition(long quizId);
+
+    /** One query for many quizzes: {@code WHERE quiz_id IN (...)}. Used by the DataLoader. */
+    List<Round> findByQuizIdInOrderByPosition(Collection<Long> quizIds);
 
     @Query("SELECT COALESCE(MAX(position), 0) FROM quiz_round WHERE quiz_id = :quizId")
     int maxPosition(long quizId);

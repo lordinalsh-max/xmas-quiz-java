@@ -25,6 +25,7 @@ import dev.xmasquiz.quiz.QuizPayloads.UpdateQuizSuccess;
 import dev.xmasquiz.quiz.QuizPayloads.UpdateRoundSuccess;
 import java.util.List;
 import org.springframework.graphql.data.method.annotation.Argument;
+import org.springframework.graphql.data.method.annotation.BatchMapping;
 import org.springframework.graphql.data.method.annotation.MutationMapping;
 import org.springframework.graphql.data.method.annotation.QueryMapping;
 import org.springframework.graphql.data.method.annotation.SchemaMapping;
@@ -41,9 +42,8 @@ import org.springframework.stereotype.Controller;
  * The class-level {@code @PreAuthorize} applies to every resolver here: only the quiz admin
  * can read or edit quizzes in Phase 1.
  * <p>
- * Known N+1: {@code Quiz.rounds} and {@code Round.questions} each run one query per parent.
- * Listing 10 quizzes with their rounds costs 1 + 10 queries. That's left in deliberately, so
- * Phase 5 can show the SQL log before and after switching to {@code @BatchMapping}.
+ * Nested lists ({@code Quiz.rounds}, {@code Round.questions}) are batched with
+ * {@code @BatchMapping} to avoid the N+1 query problem; see README "N+1 demo".
  */
 @Controller
 @PreAuthorize("hasRole('ADMIN')")
@@ -68,20 +68,27 @@ class QuizController {
     }
 
     // ---- Field resolvers --------------------------------------------------------------------
+    // @BatchMapping registers a DataLoader: graphql-java collects every Quiz (or Round) in the
+    // response, then calls the method once with all of them. Listing 10 quizzes with rounds and
+    // questions is 3 queries in total, instead of 1 + 10 + (one per round) with @SchemaMapping.
+    // The method returns one value per parent, in the same order as the parents.
 
-    @SchemaMapping(typeName = "Quiz", field = "rounds")
-    List<Round> rounds(Quiz quiz) {
-        return service.roundsOf(quiz.id());
+    @BatchMapping(typeName = "Quiz", field = "rounds")
+    List<List<Round>> rounds(List<Quiz> quizzes) {
+        var byQuiz = service.roundsOfQuizzes(quizzes.stream().map(Quiz::id).toList());
+        return quizzes.stream().map(quiz -> byQuiz.getOrDefault(quiz.id(), List.of())).toList();
     }
 
-    @SchemaMapping(typeName = "Quiz", field = "questionCount")
-    int questionCount(Quiz quiz) {
-        return service.questionCount(quiz.id());
+    @BatchMapping(typeName = "Quiz", field = "questionCount")
+    List<Integer> questionCount(List<Quiz> quizzes) {
+        var counts = service.questionCounts(quizzes.stream().map(Quiz::id).toList());
+        return quizzes.stream().map(quiz -> counts.getOrDefault(quiz.id(), 0)).toList();
     }
 
-    @SchemaMapping(typeName = "Round", field = "questions")
-    List<Question> questions(Round round) {
-        return service.questionsOf(round.id());
+    @BatchMapping(typeName = "Round", field = "questions")
+    List<List<Question>> questions(List<Round> rounds) {
+        var byRound = service.questionsOfRounds(rounds.stream().map(Round::id).toList());
+        return rounds.stream().map(round -> byRound.getOrDefault(round.id(), List.of())).toList();
     }
 
     // ---- Quiz mutations ---------------------------------------------------------------------

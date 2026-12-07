@@ -1,5 +1,6 @@
 package dev.xmasquiz.game;
 
+import dev.xmasquiz.common.Connection;
 import dev.xmasquiz.common.Payload;
 import dev.xmasquiz.game.GameInputs.CreateGameInput;
 import dev.xmasquiz.game.GameInputs.GameControlInput;
@@ -56,6 +57,12 @@ class GameController {
     @QueryMapping
     Game gameByJoinCode(@Argument String joinCode) {
         return games.findGameByJoinCode(joinCode).orElse(null);
+    }
+
+    @QueryMapping
+    @PreAuthorize("hasRole('ADMIN')")
+    Connection<Game> pastGames(@Argument int first, @Argument String after) {
+        return games.pastGames(first, after);
     }
 
     // ---- Mutations --------------------------------------------------------------------------

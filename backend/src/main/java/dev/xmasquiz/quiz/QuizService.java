@@ -17,11 +17,14 @@ import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -84,6 +87,30 @@ public class QuizService {
         return questions.findByRoundIdOrderByPosition(roundId).stream()
                 .map(QuestionRow::toQuestion)
                 .toList();
+    }
+
+    // Batch versions of the three lookups above, for @BatchMapping (DataLoader): one query for
+    // every parent in the response instead of one query per parent. Results are grouped by
+    // parent ID; a parent with no children is simply absent from the map.
+
+    @Transactional(readOnly = true)
+    public Map<Long, List<Round>> roundsOfQuizzes(Collection<Long> quizIds) {
+        return rounds.findByQuizIdInOrderByPosition(quizIds).stream()
+                .collect(Collectors.groupingBy(Round::quizId));
+    }
+
+    @Transactional(readOnly = true)
+    public Map<Long, List<Question>> questionsOfRounds(Collection<Long> roundIds) {
+        return questions.findByRoundIdInOrderByPosition(roundIds).stream()
+                .map(QuestionRow::toQuestion)
+                .collect(Collectors.groupingBy(Question::roundId));
+    }
+
+    @Transactional(readOnly = true)
+    public Map<Long, Integer> questionCounts(Collection<Long> quizIds) {
+        return questions.countByQuizIds(quizIds).stream()
+                .collect(Collectors.toMap(QuestionRepository.QuestionCount::quizId,
+                        QuestionRepository.QuestionCount::questionCount));
     }
 
     @Transactional(readOnly = true)

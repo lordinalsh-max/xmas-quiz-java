@@ -13,6 +13,7 @@ import dev.xmasquiz.quiz.QuizInputs.UpdateQuizInput;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -122,9 +123,9 @@ class QuizControllerTest {
         var freeText = new FreeTextQuestion(101L, 10L, 2, "Kevin is left behind in which film?", 1, 30,
                 List.of("Home Alone"), 0);
         when(service.findQuiz(1L)).thenReturn(Optional.of(quiz));
-        when(service.roundsOf(1L)).thenReturn(List.of(round));
-        when(service.questionsOf(10L)).thenReturn(List.of(multipleChoice, freeText));
-        when(service.questionCount(1L)).thenReturn(2);
+        when(service.roundsOfQuizzes(List.of(1L))).thenReturn(Map.of(1L, List.of(round)));
+        when(service.questionsOfRounds(List.of(10L))).thenReturn(Map.of(10L, List.of(multipleChoice, freeText)));
+        when(service.questionCounts(List.of(1L))).thenReturn(Map.of(1L, 2));
 
         graphQlTester.document("""
                         query {

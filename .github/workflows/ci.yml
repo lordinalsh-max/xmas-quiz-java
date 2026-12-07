@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend build and tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      # Testcontainers uses the runner's Docker to start PostgreSQL.
+      - run: ./gradlew build --no-daemon
+      - name: Fail if any schema field has no resolver
+        run: |
+          if grep -h -A2 "Unmapped fields" build/test-results/test/*.xml | grep -q "Unmapped fields: {[^}]"; then
+            grep -h -A2 "Unmapped fields" build/test-results/test/*.xml | head -5
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: backend-test-reports
+          path: backend/build/reports/tests
+
+  frontend:
+    name: Frontend codegen, types and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      # Regenerate types from the schema; any difference means the committed code is stale.
+      - run: npx graphql-codegen
+      - run: git diff --exit-code -- src/gql
+      - run: npm run typecheck
+      - run: npx vite build
+
+  schema:
+    name: Breaking schema changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Combine the schema files on both sides
+        run: |
+          dir=backend/src/main/resources/graphql
+          git show "origin/${{ github.base_ref }}:$dir" > /dev/null 2>&1 || { echo "No schema on the base branch"; exit 0; }
+          for f in $(git ls-tree --name-only "origin/${{ github.base_ref }}" "$dir/"); do git show "origin/${{ github.base_ref }}:$f"; echo; done > base.graphql
+          cat $dir/*.graphqls > head.graphql
+      # Fails on breaking changes (removed fields, changed types); additions and deprecations pass.
+      - run: npx --yes @graphql-inspector/cli@5 diff base.graphql head.graphql

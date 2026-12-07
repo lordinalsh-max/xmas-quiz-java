@@ -15,6 +15,23 @@ extend type Query {
 
     "A game by its join code (case-insensitive). Public, so the join screen can show the quiz title."
     gameByJoinCode(joinCode: String!): Game
+
+    """
+    Finished games, newest first. Admin only. Cursor-based: pass `pageInfo.endCursor` as
+    `after` to get the next page. `first` is 1–50.
+    """
+    pastGames(first: Int! = 10, after: String): GameConnection!
+}
+
+type GameConnection {
+    edges: [GameEdge!]!
+    pageInfo: PageInfo!
+}
+
+type GameEdge {
+    "Opaque: pass it back unchanged."
+    cursor: String!
+    node: Game!
 }
 
 extend type Mutation {

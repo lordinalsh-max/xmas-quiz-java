@@ -53,6 +53,13 @@ type NotFoundError implements UserError {
     id: ID!
 }
 
+"Pagination info for a connection (Relay cursor connections spec)."
+type PageInfo {
+    hasNextPage: Boolean!
+    "Cursor of the last edge on this page; pass it as `after` for the next page."
+    endCursor: String
+}
+
 type Query {
     "Version of the running API, useful as a smoke test."
     apiVersion: String!

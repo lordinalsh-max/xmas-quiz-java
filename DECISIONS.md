@@ -36,6 +36,8 @@ The usual approach is to upgrade to the latest 3.5.x first, fix the deprecation 
 
 **Gotcha found in Phase 0.** `HttpGraphQlTester` is built on `WebTestClient` from `spring-webflux`. A Spring MVC app doesn't have webflux on its classpath, so injecting the tester fails with `NoSuchBeanDefinitionException: WebTestClient`. The fix is to add `spring-webflux` as a **test-only** dependency. That keeps the production app on blocking MVC and virtual threads, while tests use the reactive client.
 
+**Gradle deprecation warning.** The build prints "incompatible with Gradle 10". `--warning-mode all` traces it to `Configuration.setVisible(boolean)`, which is called by a plugin, not by our build script. It goes away when the plugin is updated.
+
 ---
 
 ## ADR-003: Persistence with Spring Data JDBC, as three small aggregates
@@ -189,3 +191,11 @@ Quiz operations are protected with a class-level `@PreAuthorize("hasRole('ADMIN'
 - **Events trigger a refetch.** The phone and host views subscribe to `gameEvents` and re-run their own query over HTTP. That query carries the caller's token, so host-only fields work, and the UI can never drift from the server. The TV board uses only the public `leaderboard` subscription and needs no token.
 - **Tokens are stored in `localStorage`,** so a refreshed phone stays in the game. The tokens are random and scoped to one game, which limits what an XSS leak could do; a production system would prefer `HttpOnly` cookies.
 - **Dev proxy:** Vite proxies `/graphql`, including the WebSocket upgrade, to the backend, so the browser sees one origin and no CORS configuration is needed.
+
+## ADR-014: Hardening the GraphQL API
+- **N+1 → DataLoader.** `Quiz.rounds`, `Quiz.questionCount`, `Round.questions` and `Player.score` use `@BatchMapping`. graphql-java collects every parent in the response and the method loads all their children with one `IN (...)` query. Listing *n* quizzes went from 1 + n + (one per round) queries to 3. The batch method returns one value per parent, in order. The alternative of SQL joins in the parent query couples resolvers to each other and over-fetches when the client doesn't select the children. `QuizBatchLoadingTest` pins the behaviour.
+- **Cursor pagination** for `pastGames`, in the Relay connection shape (`edges { cursor node }`, `pageInfo`). It's *keyset* pagination on `(finished_at, id)` with a matching partial index: the cost doesn't grow with the page number, and rows added while paging don't shift pages. OFFSET pagination does both. Cursors are opaque Base64, so the format can change. It fetches `first + 1` rows to learn `hasNextPage` without a `COUNT`.
+- **Query limits.** `MaxQueryDepthInstrumentation` (20) and `MaxQueryComplexityInstrumentation` (500) reject abusive queries before execution. Depth matters mostly for introspection, which nests without limit; the app schema itself has no cycles. Next steps would be per-field complexity weights (e.g. list fields × `first`), persisted queries, and turning off GraphiQL and introspection in production.
+- **REST alongside GraphQL.** `GET /api/games/{id}/results.csv` is a file download: a link can save it, and it gets a proper content type, filename and HTTP caching, none of which fit a JSON GraphQL response. The same services and `GameAccess` rules apply. REST returns proper 401/403 status codes, while GraphQL reports the same failures in the body. CSV fields are escaped per RFC 4180 and defused against spreadsheet formula injection.
+- **Schema evolution.** Changes are additive. Deprecate with `@deprecated(reason:)` before removing anything. CI runs `graphql-inspector diff` against the base branch, and CI also fails if any schema field lacks a resolver (Spring's schema inspection report).
+- **Containers.** Multi-stage images (JDK → JRE; Node → nginx). nginx serves the SPA and proxies `/graphql`, including the WebSocket upgrade, and `/api` to the backend. The JVM sizes its heap from the container's memory limit. The backend honours `PORT`, the convention on container platforms.

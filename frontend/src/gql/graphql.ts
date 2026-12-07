@@ -223,6 +223,12 @@ export type GameAnswersArgs = {
   questionId?: InputMaybe<Scalars['ID']['input']>;
 };
 
+export type GameConnection = {
+  __typename?: 'GameConnection';
+  edges: Array<GameEdge>;
+  pageInfo: PageInfo;
+};
+
 /** Shared by the three host controls, which all just name the game. */
 export type GameControlInput = {
   gameId: Scalars['ID']['input'];
@@ -234,6 +240,13 @@ export type GameControlPayload = GameControlSuccess | InvalidStateError | NotFou
 export type GameControlSuccess = {
   __typename?: 'GameControlSuccess';
   game: Game;
+};
+
+export type GameEdge = {
+  __typename?: 'GameEdge';
+  /** Opaque: pass it back unchanged. */
+  cursor: Scalars['String']['output'];
+  node: Game;
 };
 
 /** Something happened in a game. `game` is its state after the event. */
@@ -465,6 +478,14 @@ export type OverrideMarkSuccess = {
   answer: Answer;
 };
 
+/** Pagination info for a connection (Relay cursor connections spec). */
+export type PageInfo = {
+  __typename?: 'PageInfo';
+  /** Cursor of the last edge on this page; pass it as `after` for the next page. */
+  endCursor?: Maybe<Scalars['String']['output']>;
+  hasNextPage: Scalars['Boolean']['output'];
+};
+
 export type Player = Node & {
   __typename?: 'Player';
   displayName: Scalars['String']['output'];
@@ -487,6 +508,11 @@ export type Query = {
   game?: Maybe<Game>;
   /** A game by its join code (case-insensitive). Public, so the join screen can show the quiz title. */
   gameByJoinCode?: Maybe<Game>;
+  /**
+   * Finished games, newest first. Admin only. Cursor-based: pass `pageInfo.endCursor` as
+   * `after` to get the next page. `first` is 1–50.
+   */
+  pastGames: GameConnection;
   /** A quiz by ID, or null if there is no such quiz. */
   quiz?: Maybe<Quiz>;
   /** All quizzes, most recently updated first. A family has only a handful, so this isn't paginated. */
@@ -501,6 +527,12 @@ export type QueryGameArgs = {
 
 export type QueryGameByJoinCodeArgs = {
   joinCode: Scalars['String']['input'];
+};
+
+
+export type QueryPastGamesArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  first?: Scalars['Int']['input'];
 };
 
 

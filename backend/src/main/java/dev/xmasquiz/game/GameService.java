@@ -1,6 +1,9 @@
 package dev.xmasquiz.game;
 
 import dev.xmasquiz.common.AlreadyAnsweredError;
+import dev.xmasquiz.common.Connection;
+import dev.xmasquiz.common.Cursors;
+import dev.xmasquiz.common.InvalidArgumentException;
 import dev.xmasquiz.common.DisplayNameTakenError;
 import dev.xmasquiz.common.InputValidator;
 import dev.xmasquiz.common.InvalidStateError;
@@ -48,6 +51,7 @@ public class GameService {
 
     static final Duration ANSWER_GRACE = Duration.ofSeconds(1);
     private static final int JOIN_CODE_ATTEMPTS = 5;
+    static final int MAX_PAGE_SIZE = 50;
 
     record CreatedGame(Game game, String hostToken) {
     }
@@ -88,6 +92,30 @@ public class GameService {
     @Transactional(readOnly = true)
     public Optional<Game> findGameByJoinCode(String joinCode) {
         return games.findByJoinCode(normaliseJoinCode(joinCode));
+    }
+
+    /**
+     * Finished games, newest first, one page at a time. Fetches one extra row to learn whether
+     * there's a next page without a separate COUNT query.
+     */
+    @Transactional(readOnly = true)
+    public Connection<Game> pastGames(int first, String after) {
+        if (first < 1 || first > MAX_PAGE_SIZE) {
+            throw new InvalidArgumentException("first must be between 1 and " + MAX_PAGE_SIZE);
+        }
+        var rows = after == null
+                ? games.findFinishedFirstPage(first + 1)
+                : findFinishedAfter(Cursors.decode(after), first + 1);
+        var page = rows.subList(0, Math.min(first, rows.size()));
+        var edges = page.stream()
+                .map(game -> new Connection.Edge<>(Cursors.encode(game.finishedAt(), game.id()), game))
+                .toList();
+        var endCursor = edges.isEmpty() ? null : edges.getLast().cursor();
+        return new Connection<>(edges, new Connection.PageInfo(rows.size() > first, endCursor));
+    }
+
+    private List<Game> findFinishedAfter(Cursors.Position position, int limit) {
+        return games.findFinishedAfter(position.timestamp(), position.id(), limit);
     }
 
     @Transactional(readOnly = true)
