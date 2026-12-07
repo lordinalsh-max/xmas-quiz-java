@@ -1,0 +1,21 @@
+# Local development stack.
+# Phase 0: just PostgreSQL. Later phases add the backend and frontend services.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: xmasquiz
+      POSTGRES_USER: xmasquiz
+      POSTGRES_PASSWORD: xmasquiz   # local dev only
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U xmasquiz -d xmasquiz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

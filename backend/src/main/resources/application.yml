@@ -1,0 +1,41 @@
+spring:
+  application:
+    name: xmas-quiz
+
+  # Java 21 virtual threads: Tomcat request handling and @Async/@Scheduled tasks run on
+  # virtual threads, so blocking JDBC calls don't tie up a small platform-thread pool.
+  threads:
+    virtual:
+      enabled: true
+
+  # Local dev database from docker-compose.yml. Override with env vars in other environments
+  # (SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME, SPRING_DATASOURCE_PASSWORD).
+  datasource:
+    url: jdbc:postgresql://localhost:5432/xmasquiz
+    username: xmasquiz
+    password: xmasquiz
+
+  flyway:
+    locations: classpath:db/migration
+
+  graphql:
+    # Schema-first: *.graphqls files under classpath:graphql/ are the source of truth.
+    schema:
+      locations: classpath:graphql/
+      inspection:
+        enabled: true   # logs schema fields with no resolver, and resolvers with no schema field
+    graphiql:
+      enabled: true     # browser IDE at /graphiql (dev convenience)
+    websocket:
+      path: /graphql    # subscriptions over graphql-transport-ws (Phase 3)
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+logging:
+  level:
+    # Set to DEBUG to see every SQL statement (used for the N+1 demo in Phase 5).
+    org.springframework.jdbc.core: INFO
