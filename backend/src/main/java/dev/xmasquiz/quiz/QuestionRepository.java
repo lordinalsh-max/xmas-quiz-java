@@ -20,6 +20,16 @@ interface QuestionRepository extends ListCrudRepository<QuestionRow, Long> {
             """)
     int countByQuizId(long quizId);
 
+    /** Every question of a quiz in play order: by round position, then question position. */
+    @Query("""
+            SELECT q.*
+            FROM quiz_question q
+            JOIN quiz_round r ON r.id = q.round_id
+            WHERE r.quiz_id = :quizId
+            ORDER BY r.position, q.position
+            """)
+    List<QuestionRow> findByQuizIdInPlayOrder(long quizId);
+
     @Modifying
     @Query("UPDATE quiz_question SET position = position - 1 WHERE round_id = :roundId AND position > :position")
     void shiftUpAfter(long roundId, int position);

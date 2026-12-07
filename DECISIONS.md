@@ -131,3 +131,29 @@ Quiz operations are protected with a class-level `@PreAuthorize("hasRole('ADMIN'
 **Context.** GraphQL serves every operation through a single `POST /graphql`, so URL-based security rules can't tell `createQuiz` from `submitAnswer`.
 
 **Decision.** Spring Security handles authentication: a stateless bearer-token filter is added in Phases 1 and 2. Authorisation is enforced on the GraphQL controllers and on sensitive fields. Phase 0 permits everything.
+
+---
+
+## ADR-010: Games, join codes and game-scoped tokens
+**Context.** A game is hosted from one device and joined from many phones. Nobody should have to create an account.
+
+**Options for identity.**
+| | Pros | Cons |
+|---|---|---|
+| Accounts with passwords or OAuth | Standard, and players could be recognised across games | Far too heavy for a family quiz: sign-up on every phone |
+| JWTs | Stateless; no lookup per request | Can't be revoked; claims must be validated carefully; overkill for one server |
+| **Opaque random tokens, stored hashed (chosen)** | Simple, revocable (delete the row), nothing to parse | One indexed lookup per request |
+
+**Decision.**
+- `createGame` returns a **host token** and `joinGame` a **player token**: 256 random bits, returned once.
+- Only the SHA-256 hash is stored. A fast hash is fine for random tokens; slow, salted hashes (bcrypt) protect low-entropy passwords.
+- The token becomes a `GamePrincipal(role, gameId, playerId)`. Role checks alone aren't enough, because a host token must only control *its* game. The rules live in a `GameAccess` bean used from SpEL (`@PreAuthorize("@gameAccess.isHost(#input.gameId())")`), which keeps them readable and testable.
+- Join codes are 6 characters from an alphabet without look-alikes (no I/1, O/0). The service retries on a collision, and a unique constraint is the final guard.
+
+## ADR-011: Server-side timing, state machine and marking
+- **The server owns time.** Opening a question stores `question_deadline`. Answers after the deadline plus 1 second of grace are rejected, whatever the phone's clock says. A `@Scheduled` poller closes expired questions; it's restart-safe because the deadline is in the database. If the host closes the question at the same moment, `@Version` makes one update fail harmlessly.
+- **State machine** as a pure function, `GameStatus.after(Command)`, with nested exhaustive `switch` expressions. The whole transition table is one parameterised test.
+- **Answers are their own aggregate,** with `UNIQUE (player_id, question_id)`. Submissions insert independent rows instead of contending on the game row.
+- **Marking** uses `Scorer`: a `switch` over `record Attempt(Question, AnswerValue)` with nested record patterns, so it reads as a decision table. Free text is normalised (case, accents, punctuation, a leading "the", "&") and allows 1–2 typos by edit distance. The host can override any mark.
+- **The leaderboard** is a SQL `SUM … GROUP BY` read model using `JdbcClient`, not a stored column, so it can't drift. Points for the question that's still open are left out, so the leaderboard doesn't reveal who got it right before the reveal.
+- **Schema deviation:** `openNextQuestion`, `closeQuestion` and `finishGame` share `GameControlInput` and `GameControlPayload`, because their inputs and outcomes are identical. This is the one exception to "one input and one payload per mutation".

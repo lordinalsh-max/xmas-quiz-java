@@ -87,6 +87,19 @@ public class QuizService {
     }
 
     @Transactional(readOnly = true)
+    public Optional<Question> findQuestion(long questionId) {
+        return questions.findById(questionId).map(QuestionRow::toQuestion);
+    }
+
+    /** Used by games to step through a quiz: round 1's questions, then round 2's, and so on. */
+    @Transactional(readOnly = true)
+    public List<Question> questionsInPlayOrder(long quizId) {
+        return questions.findByQuizIdInPlayOrder(quizId).stream()
+                .map(QuestionRow::toQuestion)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
     public int questionCount(long quizId) {
         return questions.countByQuizId(quizId);
     }
