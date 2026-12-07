@@ -174,3 +174,18 @@ Quiz operations are protected with a class-level `@PreAuthorize("hasRole('ADMIN'
 **WebSocket authentication.** Browsers can't set headers on a WebSocket, so the graphql-ws client sends `{ "Authorization": "Bearer …" }` in `connection_init`. `WebSocketAuthInterceptor` authenticates once per connection and passes the `Authentication` to each operation as a GraphQL context value. Subscription resolvers check access explicitly, and a resolver maps failures to the same `UNAUTHORIZED`/`FORBIDDEN` classifications HTTP uses. Subscriptions should select only public fields; clients re-query over HTTP for host-only data.
 
 **Scaling out (the Kafka stretch goal).** Publish `GameEvent`s to a topic keyed by `gameId`. Each instance consumes the topic and emits into its local sinks; the rest of the code is unchanged.
+
+## ADR-013: Frontend with Apollo Client, graphql-ws and GraphQL Code Generator
+**Client options.**
+| | Pros | Cons |
+|---|---|---|
+| **Apollo Client (chosen)** | The most common choice in enterprise codebases; normalised cache keyed by `__typename` + `id`; mature subscription support | Larger bundle; the cache needs some configuration (list merge policies, key fields) |
+| urql | Small; simple document cache by default; good codegen support | Less common in larger organisations |
+| TanStack Query + `graphql-request` | Simple and familiar | No normalised cache; subscriptions are DIY |
+
+**Decisions.**
+- **Codegen reads the backend's `.graphqls` files directly** (client preset), not a running server. Every operation is validated against the schema at build time, and payload unions become TypeScript discriminated unions, so `switch (payload.__typename)` is type-checked. The generated `src/gql/` is committed, and CI fails if it's stale.
+- **One Apollo client per token** (admin, host or player), created in the page that needs it. Queries and mutations use HTTP with an `Authorization` header; subscriptions use graphql-ws with the token in `connectionParams`.
+- **Events trigger a refetch.** The phone and host views subscribe to `gameEvents` and re-run their own query over HTTP. That query carries the caller's token, so host-only fields work, and the UI can never drift from the server. The TV board uses only the public `leaderboard` subscription and needs no token.
+- **Tokens are stored in `localStorage`,** so a refreshed phone stays in the game. The tokens are random and scoped to one game, which limits what an XSS leak could do; a production system would prefer `HttpOnly` cookies.
+- **Dev proxy:** Vite proxies `/graphql`, including the WebSocket upgrade, to the backend, so the browser sees one origin and no CORS configuration is needed.

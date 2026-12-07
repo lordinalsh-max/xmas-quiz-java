@@ -1,3 +1,7 @@
+# PORT is the convention on container platforms (Cloud Run, Heroku); 8080 otherwise.
+server:
+  port: ${PORT:8080}
+
 spring:
   application:
     name: xmas-quiz
