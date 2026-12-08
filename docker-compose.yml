@@ -1,5 +1,6 @@
-# Local development stack.
-# Phase 0: just PostgreSQL. Later phases add the backend and frontend services.
+# Local stack.
+#   docker compose up -d postgres     just the database, for `./gradlew bootRun` + `npm run dev`
+#   docker compose up --build         everything: open http://localhost:3000
 services:
   postgres:
     image: postgres:17-alpine
@@ -16,6 +17,34 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  backend:
+    build: ./backend
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/xmasquiz
+      SPRING_DATASOURCE_USERNAME: xmasquiz
+      SPRING_DATASOURCE_PASSWORD: xmasquiz
+      QUIZ_ADMIN_KEY: ${QUIZ_ADMIN_KEY:-dev-admin-key-change-me}
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"   # GraphiQL at /graphiql
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/localhost/8080'"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
 
 volumes:
   pgdata:

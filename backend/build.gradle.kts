@@ -22,6 +22,7 @@ dependencies {
     implementation(libs.spring.boot.starter.web)
     implementation(libs.spring.boot.starter.websocket)
     implementation(libs.spring.boot.starter.graphql)
+    implementation(libs.graphql.extended.scalars)
     implementation(libs.spring.boot.starter.data.jdbc)
     implementation(libs.spring.boot.starter.security)
     implementation(libs.spring.boot.starter.validation)

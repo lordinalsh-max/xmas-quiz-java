@@ -1,0 +1,278 @@
+# Quiz authoring: quizzes, rounds and questions.
+#
+# Conventions used throughout the schema
+# - Mutations are verb-first (`createQuiz`, `addRound`) and take exactly one argument, `input`,
+#   of a dedicated `<MutationName>Input` type. Inputs can then grow without changing the signature.
+# - Each mutation returns a `<MutationName>Payload` union: one `...Success` type plus the
+#   expected errors for that operation. The Success type also returns the parent object
+#   (e.g. the Round a question was added to), so a client cache can update lists in one round trip.
+# - In update inputs, every field is optional: omit a field to leave it unchanged.
+#   Nullable fields (like `description`) can be cleared by sending an explicit `null`.
+# - All quiz operations require the ADMIN role. If it's missing, the error is top-level
+#   (UNAUTHORIZED or FORBIDDEN), not a payload error, because the end user can't fix it by
+#   editing their input.
+# - Each question kind has its own add/update mutations, so every input is fully typed and
+#   needs no runtime "which kind is this?" checks. Only two kinds are expected.
+
+extend type Query {
+    "A quiz by ID, or null if there is no such quiz."
+    quiz(id: ID!): Quiz
+
+    "All quizzes, most recently updated first. A family has only a handful, so this isn't paginated."
+    quizzes: [Quiz!]!
+}
+
+type Mutation {
+    createQuiz(input: CreateQuizInput!): CreateQuizPayload!
+    updateQuiz(input: UpdateQuizInput!): UpdateQuizPayload!
+    "Deletes the quiz with all its rounds and questions."
+    deleteQuiz(input: DeleteQuizInput!): DeleteQuizPayload!
+
+    "Appends a round to the end of a quiz."
+    addRound(input: AddRoundInput!): AddRoundPayload!
+    updateRound(input: UpdateRoundInput!): UpdateRoundPayload!
+    "Deletes the round and its questions. Later rounds move up one position."
+    deleteRound(input: DeleteRoundInput!): DeleteRoundPayload!
+
+    "Appends a multiple-choice question to the end of a round."
+    addMultipleChoiceQuestion(input: AddMultipleChoiceQuestionInput!): AddMultipleChoiceQuestionPayload!
+    "Appends a free-text question to the end of a round."
+    addFreeTextQuestion(input: AddFreeTextQuestionInput!): AddFreeTextQuestionPayload!
+    updateMultipleChoiceQuestion(input: UpdateMultipleChoiceQuestionInput!): UpdateMultipleChoiceQuestionPayload!
+    updateFreeTextQuestion(input: UpdateFreeTextQuestionInput!): UpdateFreeTextQuestionPayload!
+    "Deletes a question of either kind. Later questions in the round move up one position."
+    deleteQuestion(input: DeleteQuestionInput!): DeleteQuestionPayload!
+}
+
+# ---------------------------------------------------------------------------------------------
+# Object types
+# ---------------------------------------------------------------------------------------------
+
+type Quiz implements Node {
+    id: ID!
+    "1–100 characters."
+    title: String!
+    "Up to 500 characters."
+    description: String
+    "Rounds in play order."
+    rounds: [Round!]!
+    "Total number of questions across all rounds."
+    questionCount: Int!
+    createdAt: DateTime!
+    "When the quiz, or any of its rounds or questions, last changed."
+    updatedAt: DateTime!
+}
+
+type Round implements Node {
+    id: ID!
+    "1-based position within the quiz."
+    position: Int!
+    "1–100 characters, e.g. \"Christmas Films\"."
+    title: String!
+    "Questions in play order."
+    questions: [Question!]!
+}
+
+"""
+Fields shared by every kind of question. Concrete types add the answer data.
+Clients select those fields with inline fragments, e.g. `... on MultipleChoiceQuestion { choices { label } }`.
+"""
+interface Question implements Node {
+    id: ID!
+    "1-based position within the round."
+    position: Int!
+    "The question text, 1–500 characters."
+    prompt: String!
+    "Points for a correct answer, 1–100."
+    points: Int!
+    "Seconds players have to answer, 5–300."
+    timeLimitSeconds: Int!
+}
+
+type MultipleChoiceQuestion implements Question & Node {
+    id: ID!
+    position: Int!
+    prompt: String!
+    points: Int!
+    timeLimitSeconds: Int!
+    "2–6 options, in display order."
+    choices: [Choice!]!
+    """
+    The correct option. Visible only to the quiz admin or the game host; null for players,
+    so the answer can't be read from the API during a game.
+    """
+    correctChoice: Choice
+}
+
+type FreeTextQuestion implements Question & Node {
+    id: ID!
+    position: Int!
+    prompt: String!
+    points: Int!
+    timeLimitSeconds: Int!
+    """
+    Answers marked correct automatically, compared after normalising case, spacing and
+    punctuation. The host can still override any mark. Visible only to the admin or host; null for players.
+    """
+    acceptedAnswers: [String!]
+}
+
+"One option of a multiple-choice question."
+type Choice {
+    id: ID!
+    "1–100 characters."
+    label: String!
+}
+
+# ---------------------------------------------------------------------------------------------
+# Inputs
+# ---------------------------------------------------------------------------------------------
+
+input CreateQuizInput {
+    title: String!
+    description: String
+}
+
+input UpdateQuizInput {
+    quizId: ID!
+    "Omit to leave unchanged."
+    title: String
+    "Omit to leave unchanged; send null to clear."
+    description: String
+}
+
+input DeleteQuizInput {
+    quizId: ID!
+}
+
+input AddRoundInput {
+    quizId: ID!
+    title: String!
+}
+
+input UpdateRoundInput {
+    roundId: ID!
+    "Omit to leave unchanged."
+    title: String
+}
+
+input DeleteRoundInput {
+    roundId: ID!
+}
+
+input AddMultipleChoiceQuestionInput {
+    roundId: ID!
+    prompt: String!
+    points: Int! = 1
+    timeLimitSeconds: Int! = 30
+    "2–6 distinct option labels, in display order."
+    choices: [String!]!
+    "0-based index into `choices` of the correct option."
+    correctIndex: Int!
+}
+
+input AddFreeTextQuestionInput {
+    roundId: ID!
+    prompt: String!
+    points: Int! = 1
+    timeLimitSeconds: Int! = 30
+    "1–10 accepted answers, e.g. [\"Rudolph\", \"Rudolf\"]."
+    acceptedAnswers: [String!]!
+}
+
+"""
+Omitted fields are left unchanged. `choices` and `correctIndex` can be changed separately,
+but the result must still be valid: `correctIndex` must point into the final list of choices.
+"""
+input UpdateMultipleChoiceQuestionInput {
+    questionId: ID!
+    prompt: String
+    points: Int
+    timeLimitSeconds: Int
+    "Replaces the whole list of options."
+    choices: [String!]
+    correctIndex: Int
+}
+
+"Omitted fields are left unchanged."
+input UpdateFreeTextQuestionInput {
+    questionId: ID!
+    prompt: String
+    points: Int
+    timeLimitSeconds: Int
+    "Replaces the whole list of accepted answers."
+    acceptedAnswers: [String!]
+}
+
+input DeleteQuestionInput {
+    questionId: ID!
+}
+
+# ---------------------------------------------------------------------------------------------
+# Payloads: one Success type per mutation, plus the expected errors for that operation
+# ---------------------------------------------------------------------------------------------
+
+union CreateQuizPayload = CreateQuizSuccess | ValidationError
+type CreateQuizSuccess {
+    quiz: Quiz!
+}
+
+union UpdateQuizPayload = UpdateQuizSuccess | ValidationError | NotFoundError
+type UpdateQuizSuccess {
+    quiz: Quiz!
+}
+
+union DeleteQuizPayload = DeleteQuizSuccess | NotFoundError
+type DeleteQuizSuccess {
+    deletedQuizId: ID!
+}
+
+union AddRoundPayload = AddRoundSuccess | ValidationError | NotFoundError
+type AddRoundSuccess {
+    round: Round!
+    quiz: Quiz!
+}
+
+union UpdateRoundPayload = UpdateRoundSuccess | ValidationError | NotFoundError
+type UpdateRoundSuccess {
+    round: Round!
+}
+
+union DeleteRoundPayload = DeleteRoundSuccess | NotFoundError
+type DeleteRoundSuccess {
+    deletedRoundId: ID!
+    quiz: Quiz!
+}
+
+union AddMultipleChoiceQuestionPayload = AddMultipleChoiceQuestionSuccess | ValidationError | NotFoundError
+type AddMultipleChoiceQuestionSuccess {
+    question: MultipleChoiceQuestion!
+    round: Round!
+}
+
+union AddFreeTextQuestionPayload = AddFreeTextQuestionSuccess | ValidationError | NotFoundError
+type AddFreeTextQuestionSuccess {
+    question: FreeTextQuestion!
+    round: Round!
+}
+
+"""
+NotFoundError is also returned when the ID belongs to a question of the other kind,
+because there is no multiple-choice question with that ID.
+"""
+union UpdateMultipleChoiceQuestionPayload = UpdateMultipleChoiceQuestionSuccess | ValidationError | NotFoundError
+type UpdateMultipleChoiceQuestionSuccess {
+    question: MultipleChoiceQuestion!
+}
+
+"NotFoundError is also returned when the ID belongs to a multiple-choice question."
+union UpdateFreeTextQuestionPayload = UpdateFreeTextQuestionSuccess | ValidationError | NotFoundError
+type UpdateFreeTextQuestionSuccess {
+    question: FreeTextQuestion!
+}
+
+union DeleteQuestionPayload = DeleteQuestionSuccess | NotFoundError
+type DeleteQuestionSuccess {
+    deletedQuestionId: ID!
+    round: Round!
+}

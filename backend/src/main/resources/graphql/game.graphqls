@@ -1,0 +1,266 @@
+# Running a game: the host shares a join code, players join from their phones, and the host
+# steps through the questions while answers are marked automatically.
+#
+# Who can do what
+# - createGame: the quiz admin. It returns a hostToken, shown once.
+# - joinGame, gameByJoinCode: anyone with the code. joinGame returns a playerToken.
+# - openNextQuestion, closeQuestion, finishGame, overrideMark, Game.answers: that game's host.
+# - submitAnswer: a player, for their own game. game(id): the admin, or the host or a player of that game.
+# Tokens are sent as `Authorization: Bearer <token>`, or in the WebSocket `connection_init`
+# payload as `{ "Authorization": "Bearer <token>" }`.
+
+extend type Query {
+    "A game by ID. Requires the admin key, or the host or a player token for this game."
+    game(id: ID!): Game
+
+    "A game by its join code (case-insensitive). Public, so the join screen can show the quiz title."
+    gameByJoinCode(joinCode: String!): Game
+
+    """
+    Finished games, newest first. Admin only. Cursor-based: pass `pageInfo.endCursor` as
+    `after` to get the next page. `first` is 1–50.
+    """
+    pastGames(first: Int! = 10, after: String): GameConnection!
+}
+
+type GameConnection {
+    edges: [GameEdge!]!
+    pageInfo: PageInfo!
+}
+
+type GameEdge {
+    "Opaque: pass it back unchanged."
+    cursor: String!
+    node: Game!
+}
+
+extend type Mutation {
+    "Starts a new game of a quiz, in the lobby. Admin only."
+    createGame(input: CreateGameInput!): CreateGamePayload!
+
+    "Joins a game with its code and a display name. Allowed until the game finishes."
+    joinGame(input: JoinGameInput!): JoinGamePayload!
+
+    "Opens the next question and starts its timer. Host only."
+    openNextQuestion(input: GameControlInput!): GameControlPayload!
+    "Stops accepting answers to the current question (also happens automatically at the deadline). Host only."
+    closeQuestion(input: GameControlInput!): GameControlPayload!
+    "Ends the game. Host only."
+    finishGame(input: GameControlInput!): GameControlPayload!
+
+    "Answers the current question. Player only; one answer per question, and it can't be changed."
+    submitAnswer(input: SubmitAnswerInput!): SubmitAnswerPayload!
+
+    "Changes the points for an answer, e.g. accepting a misspelt free-text answer. Host only."
+    overrideMark(input: OverrideMarkInput!): OverrideMarkPayload!
+}
+
+enum GameStatus {
+    "Waiting for players. No question has been asked yet."
+    LOBBY
+    "A question is accepting answers until `questionDeadline`."
+    QUESTION_OPEN
+    "The last question is closed and its answer revealed; the host can open the next one."
+    QUESTION_CLOSED
+    FINISHED
+}
+
+type Game implements Node {
+    id: ID!
+    "Six characters, e.g. `XMAS42`. Players type it to join."
+    joinCode: String!
+    status: GameStatus!
+    quizTitle: String!
+    questionCount: Int!
+    "1-based number of the current question; 0 in the lobby."
+    questionNumber: Int!
+    "The question being asked, or last asked. Its answer fields are null for players."
+    currentQuestion: Question
+    "When the current question stops accepting answers (server time)."
+    questionDeadline: DateTime
+    "How many players have answered the current question."
+    answerCount: Int!
+    "The current question's answer, once it's closed. Null while it's open."
+    revealedAnswer: String
+    players: [Player!]!
+    "Best first. Points for the question that's still open aren't counted yet."
+    leaderboard: [LeaderboardEntry!]!
+    "The calling player's answer to the current question, or null."
+    myAnswer: Answer
+    "Host only: all answers to a question, by default the current one."
+    answers(questionId: ID): [Answer!]
+    createdAt: DateTime!
+    finishedAt: DateTime
+}
+
+type Player implements Node {
+    id: ID!
+    displayName: String!
+    "Total points so far (excluding the question that's still open)."
+    score: Int!
+}
+
+type LeaderboardEntry {
+    "Competition ranking: two players tied on top are both 1, and the next player is 3."
+    rank: Int!
+    player: Player!
+    score: Int!
+}
+
+enum MarkedBy {
+    "Marked automatically when submitted."
+    AUTO
+    "The host overrode the automatic mark."
+    HOST
+}
+
+type Answer implements Node {
+    id: ID!
+    player: Player!
+    question: Question!
+    "The chosen option, for a multiple-choice question."
+    choice: Choice
+    "The typed answer, for a free-text question."
+    text: String
+    awardedPoints: Int!
+    markedBy: MarkedBy!
+    submittedAt: DateTime!
+}
+
+# ---------------------------------------------------------------------------------------------
+# Inputs
+# ---------------------------------------------------------------------------------------------
+
+input CreateGameInput {
+    quizId: ID!
+}
+
+input JoinGameInput {
+    joinCode: String!
+    "1–20 characters, unique within the game (ignoring case)."
+    displayName: String!
+}
+
+"Shared by the three host controls, which all just name the game."
+input GameControlInput {
+    gameId: ID!
+}
+
+"""
+Give `choiceId` for a multiple-choice question, or `text` for a free-text one.
+`questionId` must be the game's current question, which guards against answering a
+question that moved on while the phone was offline.
+"""
+input SubmitAnswerInput {
+    questionId: ID!
+    choiceId: ID
+    "Up to 200 characters."
+    text: String
+}
+
+input OverrideMarkInput {
+    answerId: ID!
+    "Between 0 and the question's points."
+    awardedPoints: Int!
+}
+
+# ---------------------------------------------------------------------------------------------
+# Payloads and errors
+# ---------------------------------------------------------------------------------------------
+
+union CreateGamePayload = CreateGameSuccess | ValidationError | NotFoundError
+type CreateGameSuccess {
+    game: Game!
+    "Secret for controlling this game. Returned only once: store it on the host's device."
+    hostToken: String!
+}
+
+union JoinGamePayload = JoinGameSuccess | ValidationError | NotFoundError | DisplayNameTakenError | InvalidStateError
+type JoinGameSuccess {
+    game: Game!
+    player: Player!
+    "Secret identifying this player. Returned only once: store it on the phone."
+    playerToken: String!
+}
+
+"Shared by openNextQuestion, closeQuestion and finishGame, which have identical outcomes."
+union GameControlPayload = GameControlSuccess | NotFoundError | InvalidStateError
+type GameControlSuccess {
+    game: Game!
+}
+
+union SubmitAnswerPayload = SubmitAnswerSuccess | ValidationError | InvalidStateError | AlreadyAnsweredError
+type SubmitAnswerSuccess {
+    answer: Answer!
+}
+
+union OverrideMarkPayload = OverrideMarkSuccess | ValidationError | NotFoundError
+type OverrideMarkSuccess {
+    answer: Answer!
+}
+
+"The game isn't in a state that allows this, e.g. the question has closed."
+type InvalidStateError implements UserError {
+    message: String!
+    "The game's current status, so the client can catch up."
+    status: GameStatus!
+}
+
+"Answers can't be changed once submitted."
+type AlreadyAnsweredError implements UserError {
+    message: String!
+}
+
+type DisplayNameTakenError implements UserError {
+    message: String!
+    displayName: String!
+}
+
+# ---------------------------------------------------------------------------------------------
+# Subscriptions (WebSocket at /graphql, graphql-transport-ws protocol)
+# ---------------------------------------------------------------------------------------------
+
+type Subscription {
+    """
+    Everything that happens in a game, as it happens. For the game's host and players: send the
+    token in the `connection_init` payload. Treat each event as "this changed" and use its
+    `game` field (or re-query) for the new state.
+    """
+    gameEvents(gameId: ID!): GameEvent!
+
+    "The leaderboard now, then again whenever it changes. Public, for a TV screen."
+    leaderboard(gameId: ID!): [LeaderboardEntry!]!
+}
+
+"Something happened in a game. `game` is its state after the event."
+interface GameEvent {
+    game: Game!
+}
+
+type PlayerJoined implements GameEvent {
+    game: Game!
+    player: Player!
+}
+
+type QuestionOpened implements GameEvent {
+    game: Game!
+}
+
+"A player answered. Which player and what they answered stay hidden until the question closes."
+type AnswerSubmitted implements GameEvent {
+    game: Game!
+}
+
+type QuestionClosed implements GameEvent {
+    game: Game!
+}
+
+"The host changed a mark."
+type ScoresUpdated implements GameEvent {
+    game: Game!
+}
+
+"The last event for a game: the subscription completes after it."
+type GameFinished implements GameEvent {
+    game: Game!
+}
