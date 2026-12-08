@@ -25,12 +25,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       # Testcontainers uses the runner's Docker to start PostgreSQL.
       - run: ./gradlew build --no-daemon
-      - name: Fail if any schema field has no resolver
-        run: |
-          if grep -h -A2 "Unmapped fields" build/test-results/test/*.xml | grep -q "Unmapped fields: {[^}]"; then
-            grep -h -A2 "Unmapped fields" build/test-results/test/*.xml | head -5
-            exit 1
-          fi
+      # Unmapped schema fields fail the build through
+      # XmasQuizJavaApplicationTests.everySchemaFieldHasAResolver.
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
